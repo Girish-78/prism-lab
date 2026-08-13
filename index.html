@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dispersion & Chromatic Aberration Simulator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0f172a; color: #e2e8f0; font-family: sans-serif; }
+        #app-container { display: flex; height: 100vh; width: 100vw; }
+        #canvas-container { flex-grow: 1; position: relative; cursor: crosshair; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+        
+        #ui-panel { 
+            width: 340px; 
+            background: rgba(30, 41, 59, 0.95); 
+            border-left: 1px solid #334155; 
+            padding: 1.5rem; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 1.25rem;
+            box-shadow: -4px 0 15px rgba(0,0,0,0.5);
+            z-index: 10;
+            overflow-y: auto;
+        }
+
+        .slider-container { display: flex; flex-direction: column; gap: 0.25rem; }
+        input[type=range] { accent-color: #38bdf8; }
+        
+        #ui-panel::-webkit-scrollbar { width: 6px; }
+        #ui-panel::-webkit-scrollbar-track { background: transparent; }
+        #ui-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+
+        .control-group { background: #0f172a; padding: 1rem; border-radius: 0.5rem; border: 1px solid #1e293b; }
+        .hint { font-size: 0.8rem; color: #94a3b8; margin-top: 0.25rem; }
+        
+        button.action-btn {
+            background-color: #0284c7;
+            color: white;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.875rem;
+            font-weight: 500;
+            transition: background-color 0.2s;
+            border: none;
+            cursor: pointer;
+            width: 100%;
+        }
+        button.action-btn:hover { background-color: #0369a1; }
+        
+        .selected-element-ui { border-left: 3px solid #38bdf8; padding-left: 0.5rem; margin-top: 1rem; }
+    </style>
+</head>
+<body>
+
+<div id="app-container">
+    <div id="canvas-container">
+        <canvas id="simCanvas"></canvas>
+        <div class="absolute bottom-4 left-4 text-slate-400 text-sm pointer-events-none bg-slate-900/80 p-3 rounded-lg border border-slate-700 max-w-md">
+            <strong>Controls:</strong><br>
+            • Drag the gray torch body to move it, back ring to rotate.<br>
+            • <strong>Click & Drag</strong> inside a shape to move it.<br>
+            • <strong>Drag</strong> the rotation handle (blue dot) on a selected shape to rotate it.<br>
+            • Select a shape to change its material or delete it.
+        </div>
+    </div>
+
+    <div id="ui-panel">
+        <h1 class="text-xl font-bold text-sky-400 mb-2 border-b border-slate-700 pb-2">Optics Lab</h1>
+        
+        <div class="control-group">
+            <h2 class="text-sm font-semibold text-slate-300 mb-3 uppercase tracking-wider">Add Elements</h2>
+            <div class="grid grid-cols-2 gap-2 mb-3">
+                <button class="action-btn text-xs" onclick="addShape('prism_eq')">+ Eq. Prism</button>
+                <button class="action-btn text-xs" onclick="addShape('prism_right')">+ Right Prism</button>
+                <button class="action-btn text-xs" onclick="addShape('lens_convex')">+ Convex Lens</button>
+                <button class="action-btn text-xs" onclick="addShape('slab')">+ Glass Slab</button>
+            </div>
+            <button class="action-btn bg-red-600 hover:bg-red-700" onclick="clearShapes()">Clear All Shapes</button>
+        </div>
+
+        <div id="selection-ui" class="control-group hidden">
+            <h2 class="text-sm font-semibold text-sky-400 mb-3 uppercase tracking-wider flex justify-between items-center">
+                Selected Shape
+                <button onclick="deleteSelected()" class="text-red-400 hover:text-red-300 text-xs px-2 py-1 border border-red-900 rounded bg-red-950/30">Delete</button>
+            </h2>
+            <div class="selected-element-ui">
+                <label class="block text-sm mb-1">Material</label>
+                <select id="materialSelect" class="w-full bg-slate-800 border border-slate-600 rounded p-1.5 text-sm outline-none focus:border-sky-500">
+                    <option value="crown">Crown Glass (Standard)</option>
+                    <option value="flint">Flint Glass (High Dispersion)</option>
+                    <option value="diamond">Diamond (Extreme)</option>
+                    <option value="water">Water (Low Dispersion)</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <h2 class="text-sm font-semibold text-slate-300 mb-3 uppercase tracking-wider">Light Source</h2>
+            
+            <div class="flex gap-4 mb-3">
+                <label class="flex items-center gap-2 text-sm cursor-pointer">
+                    <input type="radio" name="lightMode" value="white" checked class="accent-sky-500"> White
+                </label>
+                <label class="flex items-center gap-2 text-sm cursor-pointer">
+                    <input type="radio" name="lightMode" value="mono" class="accent-sky-500"> Mono
+                </label>
+            </div>
+
+            <div id="monoControls" class="slider-container opacity-50 pointer-events-none transition-opacity">
+                <div class="flex justify-between text-sm">
+                    <label>Wavelength</label>
+                    <span id="wlDisplay">530 nm</span>
+                </div>
+                <input type="range" id="wavelength" min="400" max="700" value="530" step="5">
+                <div class="h-2 w-full rounded mt-1" style="background: linear-gradient(to right, #8b00ff, #0000ff, #00ff00, #ffff00, #ff7f00, #ff0000);"></div>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <h2 class="text-sm font-semibold text-slate-300 mb-3 uppercase tracking-wider">Simulation Tuning</h2>
+            <div class="slider-container">
+                <div class="flex justify-between text-sm">
+                    <label>Dispersion</label>
+                    <span id="dispDisplay">5x</span>
+                </div>
+                <input type="range" id="dispersionExag" min="1" max="15" value="5" step="0.5">
+                <p class="hint">Increases color spreading for educational visibility.</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+/** * Physics & Raytracing Engine 
+ */
+
+class Vec2 {
+    constructor(x, y) { this.x = x; this.y = y; }
+    add(v) { return new Vec2(this.x + v.x, this.y + v.y); }
+    sub(v) { return new Vec2(this.x - v.x, this.y - v.y); }
+    mult(s) { return new Vec2(this.x * s, this.y * s); }
+    dot(v) { return this.x * v.x + this.y * v.y; }
+    mag() { return Math.sqrt(this.x * this.x + this.y * this.y); }
+    normalize() {
+        let m = this.mag();
+        return m === 0 ? new Vec2(0, 0) : new Vec2(this.x / m, this.y / m);
+    }
+    // Rotate vector by angle (radians)
+    rotate(angle) {
+        let cosA = Math.cos(angle);
+        let sinA = Math.sin(angle);
+        return new Vec2(this.x * cosA - this.y * sinA, this.x * sinA + this.y * cosA);
+    }
+}
+
+const MATERIALS = {
+    crown:   { name: "Crown Glass", A: 1.504, B: 0.0042 },
+    flint:   { name: "Flint Glass", A: 1.620, B: 0.0115 },
+    diamond: { name: "Diamond",     A: 2.417, B: 0.0126 },
+    water:   { name: "Water",       A: 1.327, B: 0.0031 }
+};
+
+const VIBGYOR = [
+    { wl: 700, color: "R" }, { wl: 620, color: "O" }, { wl: 580, color: "Y" },
+    { wl: 530, color: "G" }, { wl: 475, color: "B" }, { wl: 440, color: "I" }, { wl: 400, color: "V" }
+];
+
+function wavelengthToRGB(w) {
+    let r, g, b;
+    if (w >= 380 && w < 440) { r = -(w - 440) / (440 - 380); g = 0.0; b = 1.0; }
+    else if (w >= 440 && w < 490) { r = 0.0; g = (w - 440) / (490 - 440); b = 1.0; }
+    else if (w >= 490 && w < 510) { r = 0.0; g = 1.0; b = -(w - 510) / (510 - 490); }
+    else if (w >= 510 && w < 580) { r = (w - 510) / (580 - 510); g = 1.0; b = 0.0; }
+    else if (w >= 580 && w < 645) { r = 1.0; g = -(w - 645) / (645 - 580); b = 0.0; }
+    else if (w >= 645 && w <= 780) { r = 1.0; g = 0.0; b = 0.0; }
+    else { r = 0.0; g = 0.0; b = 0.0; }
+
+    let factor = 1.0;
+    if (w >= 380 && w < 420) factor = 0.3 + 0.7 * (w - 380) / (420 - 380);
+    else if (w >= 700 && w <= 780) factor = 0.3 + 0.7 * (780 - w) / (780 - 700);
+
+    return `rgba(${Math.round(r * 255 * factor)}, ${Math.round(g * 255 * factor)}, ${Math.round(b * 255 * factor)}, 0.8)`;
+}
+
+function getRefractiveIndex(material, wavelength, exaggeration) {
+    let wl_um = wavelength / 1000.0;
+    return material.A + (material.B * exaggeration) / (wl_um * wl_um);
+}
+
+class Shape {
+    constructor(type, x, y, material = MATERIALS.crown) {
+        this.id = Math.random().toString(36).substr(2, 9);
+        this.type = type;
+        this.pos = new Vec2(x, y); // Center position
+        this.angle = 0; // Rotation angle
+        this.material = material;
+        this.boundaries = [];
+        this.drawParams = {};
+        this.updateGeometry();
+    }
+
+    updateGeometry() {
+        this.boundaries = [];
+        this.drawParams = { type: this.type };
+
+        if (this.type === 'prism_eq') {
+            const S = 200; // Side length
+            // Base geometry centered around 0,0
+            let top = new Vec2(0, -S * Math.sqrt(3)/3);
+            let bl = new Vec2(-S/2, S * Math.sqrt(3)/6);
+            let br = new Vec2(S/2, S * Math.sqrt(3)/6);
+            
+            // Apply rotation and translation
+            top = top.rotate(this.angle).add(this.pos);
+            bl = bl.rotate(this.angle).add(this.pos);
+            br = br.rotate(this.angle).add(this.pos);
+
+            this.boundaries.push(new LineBoundary(top, bl));
+            this.boundaries.push(new LineBoundary(bl, br));
+            this.boundaries.push(new LineBoundary(br, top));
+            this.drawParams.points = [top, bl, br];
+
+        } else if (this.type === 'prism_right') {
+            const S = 180;
+            let top = new Vec2(-S/4, -S/2);
+            let bl = new Vec2(-S/4, S/2);
+            let br = new Vec2(S*0.75, S/2); // Offset to keep somewhat centered
+            
+            top = top.rotate(this.angle).add(this.pos);
+            bl = bl.rotate(this.angle).add(this.pos);
+            br = br.rotate(this.angle).add(this.pos);
+            
+            this.boundaries.push(new LineBoundary(top, bl));
+            this.boundaries.push(new LineBoundary(bl, br));
+            this.boundaries.push(new LineBoundary(br, top));
+            this.drawParams.points = [top, bl, br];
+
+        } else if (this.type === 'slab') {
+            const W = 120;
+            const H = 200;
+            let tl = new Vec2(-W/2, -H/2);
+            let bl = new Vec2(-W/2, H/2);
+            let br = new Vec2(W/2, H/2);
+            let tr = new Vec2(W/2, -H/2);
+            
+            tl = tl.rotate(this.angle).add(this.pos);
+            bl = bl.rotate(this.angle).add(this.pos);
+            br = br.rotate(this.angle).add(this.pos);
+            tr = tr.rotate(this.angle).add(this.pos);
+
+            this.boundaries.push(new LineBoundary(tl, bl));
+            this.boundaries.push(new LineBoundary(bl, br));
+            this.boundaries.push(new LineBoundary(br, tr));
+            this.boundaries.push(new LineBoundary(tr, tl));
+            this.drawParams.points = [tl, bl, br, tr];
+
+        } else if (this.type === 'lens_convex') {
+            const R = 300; // Radius of curvature
+            const T = 120; // Thickness
+            
+            // Calculate relative center points before transformation
+            const relC1 = new Vec2(R - T/2, 0);
+            const relC2 = new Vec2(-R + T/2, 0);
+            
+            // Rotate and translate circle centers
+            const C1 = relC1.rotate(this.angle).add(this.pos);
+            const C2 = relC2.rotate(this.angle).add(this.pos);
+
+            // The separating plane for CSG needs to rotate too
+            // Direction vector for the "axis" of the lens
+            const axisDir = new Vec2(Math.cos(this.angle), Math.sin(this.angle));
+            
+            this.boundaries.push(new LensArcBoundary(C1, R, 1, this.pos, axisDir));
+            this.boundaries.push(new LensArcBoundary(C2, R, -1, this.pos, axisDir));
+            
+            const d = R - T/2;
+            const h = Math.sqrt(R*R - d*d);
+            const arcAngle = Math.asin(h / R);
+            
+            this.drawParams.C1 = C1;
+            this.drawParams.C2 = C2;
+            this.drawParams.R = R;
+            this.drawParams.arcAngle = arcAngle;
+            this.drawParams.angle = this.angle;
+        }
+    }
+
+    containsPoint(pt) {
+        if (this.type.includes('prism') || this.type === 'slab') {
+            // Ray casting algorithm for point in polygon
+            let inside = false;
+            const pts = this.drawParams.points;
+            for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+                let xi = pts[i].x, yi = pts[i].y;
+                let xj = pts[j].x, yj = pts[j].y;
+                let intersect = ((yi > pt.y) != (yj > pt.y)) && (pt.x < (xj - xi) * (pt.y - yi) / (yj - yi) + xi);
+                if (intersect) inside = !inside;
+            }
+            return inside;
+        } else if (this.type === 'lens_convex') {
+            // Must be inside both circles
+            let p = this.drawParams;
+            let d1 = pt.sub(p.C1).mag();
+            let d2 = pt.sub(p.C2).mag();
+            return (d1 <= p.R && d2 <= p.R);
+        }
+        return false;
+    }
+}
+
+class LineBoundary {
+    constructor(p1, p2) {
+        this.p1 = p1; this.p2 = p2;
+        let dx = p2.x - p1.x; let dy = p2.y - p1.y;
+        this.normal = new Vec2(-dy, dx).normalize();
+    }
+    intersect(rayOrigin, rayDir) {
+        const v1 = rayOrigin.sub(this.p1);
+        const v2 = this.p2.sub(this.p1);
+        const v3 = new Vec2(-rayDir.y, rayDir.x);
+        
+        const dot = v2.dot(v3);
+        if (Math.abs(dot) < 0.00001) return null;
+
+        const t1 = (v2.x * v1.y - v2.y * v1.x) / dot;
+        const t2 = (rayDir.x * v1.y - rayDir.y * v1.x) / dot;
+
+        if (t1 > 0.001 && t2 >= 0 && t2 <= 1) {
+            return { t: t1, point: rayOrigin.add(rayDir.mult(t1)), normal: this.normal };
+        }
+        return null;
+    }
+}
+
+class LensArcBoundary {
+    constructor(center, radius, side, lensCenter, axisDir) {
+        this.center = center;
+        this.radius = radius;
+        this.side = side; 
+        this.lensCenter = lensCenter;
+        this.axisDir = axisDir; // The unit vector pointing along the rotated X axis
+    }
+    intersect(rayOrigin, rayDir) {
+        const L = rayOrigin.sub(this.center);
+        const a = rayDir.dot(rayDir);
+        const b = 2 * rayDir.dot(L);
+        const c = L.dot(L) - this.radius * this.radius;
+        
+        const disc = b * b - 4 * a * c;
+        if (disc < 0) return null;
+
+        const sqrtDisc = Math.sqrt(disc);
+        const t1 = (-b - sqrtDisc) / (2 * a);
+        const t2 = (-b + sqrtDisc) / (2 * a);
+        
+        let bestT = Infinity;
+        let validPoint = null;
+
+        [t1, t2].forEach(t => {
+            if (t > 0.001 && t < bestT) {
+                let p = rayOrigin.add(rayDir.mult(t));
+                // CSG logic for rotated lens:
+                // Project the vector from lensCenter to intersection point onto the lens axis
+                let v = p.sub(this.lensCenter);
+                let projection = v.dot(this.axisDir);
+                
+                // side 1 is left (projection <= 0), side -1 is right (projection >= 0)
+                if ((this.side === 1 && projection <= 0.001) || 
+                    (this.side === -1 && projection >= -0.001)) {
+                    bestT = t;
+                    validPoint = p;
+                }
+            }
+        });
+
+        if (validPoint) {
+            let normal = validPoint.sub(this.center).normalize();
+            return { t: bestT, point: validPoint, normal: normal };
+        }
+        return null;
+    }
+}
+
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+let width, height, cx, cy;
+
+// Global State
+let shapes = [];
+let selectedShape = null;
+
+const torch = {
+    pos: new Vec2(150, 0),
+    dir: new Vec2(1, 0),
+    angle: 0,
+    draggingBody: false,
+    draggingRing: false
+};
+
+// UI State
+let isWhiteLight = true;
+let currentWavelength = 530;
+let exaggeration = 5;
+
+// Interaction State
+let dragState = {
+    active: false,
+    type: null, // 'shape', 'shape_rotate'
+    startPos: null,
+    initialShapePos: null,
+    initialShapeAngle: 0
+};
+
+function resize() {
+    width = canvas.parentElement.clientWidth;
+    height = canvas.parentElement.clientHeight;
+    canvas.width = width;
+    canvas.height = height;
+    cx = width / 2;
+    cy = height / 2;
+    if(torch.pos.y === 0) {
+        torch.pos = new Vec2(150, cy);
+        // Add default shape on first load
+        shapes.push(new Shape('prism_eq', cx, cy, MATERIALS.crown));
+        selectShape(shapes[0]);
+    }
+}
+window.addEventListener('resize', resize);
+
+
+function traceRay(origin, dir, wavelength, depth = 0) {
+    if (depth > 12) return []; 
+
+    let closestT = Infinity;
+    let hitInfo = null;
+    let hitShape = null;
+
+    // Check all boundaries of all shapes
+    for (let shape of shapes) {
+        for (let boundary of shape.boundaries) {
+            let intersection = boundary.intersect(origin, dir);
+            if (intersection && intersection.t < closestT) {
+                closestT = intersection.t;
+                hitInfo = intersection;
+                hitShape = shape;
+            }
+        }
+    }
+
+    if (!hitInfo) return [{ p: origin.add(dir.mult(2500)) }]; 
+
+    let path = [{ p: hitInfo.point }];
+    let normal = hitInfo.normal;
+    let cosI = -dir.dot(normal);
+    
+    let n1, n2;
+    let isInside = cosI < 0;
+    
+    // Check if origin is slightly inside another shape (overlapping shapes case - simplified handling)
+    // For rigorous physics, overlapping dielectrics require complex CSG, we treat them as sequential
+    
+    const currentRefractiveIndex = getRefractiveIndex(hitShape.material, wavelength, exaggeration);
+
+    if (isInside) {
+        normal = normal.mult(-1);
+        cosI = -cosI;
+        n1 = currentRefractiveIndex;
+        n2 = 1.0; 
+    } else {
+        n1 = 1.0; 
+        n2 = currentRefractiveIndex;
+    }
+
+    const eta = n1 / n2;
+    const sin2T = eta * eta * (1.0 - cosI * cosI);
+
+    if (sin2T > 1.0) {
+        let reflectDir = dir.add(normal.mult(2 * cosI)).normalize();
+        let bouncePath = traceRay(hitInfo.point.add(reflectDir.mult(0.01)), reflectDir, wavelength, depth + 1);
+        path = path.concat(bouncePath);
+    } else {
+        const cosT = Math.sqrt(1.0 - sin2T);
+        let refractDir = dir.mult(eta).add(normal.mult(eta * cosI - cosT)).normalize();
+        let refractPath = traceRay(hitInfo.point.add(refractDir.mult(0.01)), refractDir, wavelength, depth + 1);
+        path = path.concat(refractPath);
+    }
+
+    return path;
+}
+
+function render() {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, width, height);
+
+    // Draw Shapes
+    shapes.forEach(shape => {
+        ctx.beginPath();
+        
+        if (shape.type.includes('prism') || shape.type === 'slab') {
+            const pts = shape.drawParams.points;
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for(let i=1; i<pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+            ctx.closePath();
+        } else if (shape.type === 'lens_convex') {
+            const p = shape.drawParams;
+            // Draw lens taking rotation into account
+            ctx.arc(p.C1.x, p.C1.y, p.R, Math.PI - p.arcAngle + p.angle, Math.PI + p.arcAngle + p.angle);
+            ctx.arc(p.C2.x, p.C2.y, p.R, -p.arcAngle + p.angle, p.arcAngle + p.angle);
+        }
+        
+        // Make unselected shapes much more visible by increasing base opacity and stroke strength
+        const isSelected = shape === selectedShape;
+        
+        // Fill: slightly lighter for selected, but clearly visible for unselected
+        ctx.fillStyle = isSelected ? 'rgba(255, 255, 255, 0.15)' : 'rgba(255, 255, 255, 0.08)';
+        
+        // Stroke: bright blue for selected, distinct slate/blue for unselected
+        ctx.strokeStyle = isSelected ? 'rgba(56, 189, 248, 1.0)' : 'rgba(148, 163, 184, 0.7)';
+        ctx.lineWidth = isSelected ? 2.5 : 1.5;
+        
+        ctx.fill();
+        ctx.stroke();
+
+        // Draw Rotation Handle if selected
+        if (isSelected) {
+            let handleOffset = new Vec2(0, -100);
+            if (shape.type === 'lens_convex') handleOffset = new Vec2(0, -120);
+            if (shape.type === 'slab') handleOffset = new Vec2(0, -130);
+            
+            let handlePos = handleOffset.rotate(shape.angle).add(shape.pos);
+            
+            ctx.beginPath();
+            ctx.moveTo(shape.pos.x, shape.pos.y);
+            ctx.lineTo(handlePos.x, handlePos.y);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+            ctx.setLineDash([5, 5]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            ctx.beginPath();
+            ctx.arc(handlePos.x, handlePos.y, 6, 0, Math.PI*2);
+            ctx.fillStyle = '#38bdf8';
+            ctx.fill();
+        }
+    });
+
+    // Fire Rays
+    ctx.globalCompositeOperation = 'screen';
+    let raysToFire = [];
+    if (isWhiteLight) {
+        VIBGYOR.forEach(v => {
+            raysToFire.push({ wl: v.wl, color: wavelengthToRGB(v.wl), width: 2.5 });
+        });
+    } else {
+        raysToFire.push({ wl: currentWavelength, color: wavelengthToRGB(currentWavelength), width: 4 });
+    }
+
+    const emitPos = torch.pos.add(torch.dir.mult(30));
+
+    raysToFire.forEach(rayProps => {
+        let path = traceRay(emitPos, torch.dir, rayProps.wl);
+        
+        ctx.beginPath();
+        ctx.moveTo(emitPos.x, emitPos.y);
+        path.forEach(pt => ctx.lineTo(pt.p.x, pt.p.y));
+        
+        ctx.strokeStyle = rayProps.color;
+        ctx.lineWidth = rayProps.width;
+        ctx.shadowBlur = isWhiteLight ? 5 : 10;
+        ctx.shadowColor = rayProps.color;
+        ctx.stroke();
+    });
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowBlur = 0;
+
+    // Draw Torch
+    drawTorch();
+
+    requestAnimationFrame(render);
+}
+
+function drawTorch() {
+    ctx.save();
+    ctx.translate(torch.pos.x, torch.pos.y);
+    ctx.rotate(torch.angle);
+
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(-40, -15, 70, 30);
+    
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.moveTo(30, -15);
+    ctx.lineTo(40, -20);
+    ctx.lineTo(40, 20);
+    ctx.lineTo(30, 15);
+    ctx.fill();
+
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-40, 0);
+    ctx.lineTo(-70, 0);
+    ctx.stroke();
+    
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(-70, 0, 8, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function getMousePos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return new Vec2(e.clientX - rect.left, e.clientY - rect.top);
+}
+
+function getRotationHandlePos(shape) {
+    let handleOffset = new Vec2(0, -100);
+    if (shape.type === 'lens_convex') handleOffset = new Vec2(0, -120);
+    if (shape.type === 'slab') handleOffset = new Vec2(0, -130);
+    return handleOffset.rotate(shape.angle).add(shape.pos);
+}
+
+function selectShape(shape) {
+    selectedShape = shape;
+    const ui = document.getElementById('selection-ui');
+    if (shape) {
+        ui.classList.remove('hidden');
+        // Find key of material
+        for (let key in MATERIALS) {
+            if (MATERIALS[key] === shape.material) {
+                document.getElementById('materialSelect').value = key;
+                break;
+            }
+        }
+    } else {
+        ui.classList.add('hidden');
+    }
+}
+
+canvas.addEventListener('mousedown', (e) => {
+    const mouse = getMousePos(e);
+    
+    // 1. Check Torch Ring
+    const ringPos = torch.pos.add(new Vec2(Math.cos(torch.angle + Math.PI)*70, Math.sin(torch.angle + Math.PI)*70));
+    if (mouse.sub(ringPos).mag() < 15) {
+        torch.draggingRing = true;
+        return;
+    }
+
+    // 2. Check Torch Body
+    if (mouse.sub(torch.pos).mag() < 40) {
+        torch.draggingBody = true;
+        return;
+    }
+
+    // 3. Check Shape Rotation Handle
+    if (selectedShape) {
+        const handlePos = getRotationHandlePos(selectedShape);
+        if (mouse.sub(handlePos).mag() < 12) {
+            dragState = {
+                active: true,
+                type: 'shape_rotate',
+                startPos: mouse,
+                initialShapeAngle: selectedShape.angle
+            };
+            return;
+        }
+    }
+
+    // 4. Check Shape Body (top-most first)
+    for (let i = shapes.length - 1; i >= 0; i--) {
+        let shape = shapes[i];
+        if (shape.containsPoint(mouse)) {
+            selectShape(shape);
+            // Bring to front
+            shapes.splice(i, 1);
+            shapes.push(shape);
+            
+            dragState = {
+                active: true,
+                type: 'shape',
+                startPos: mouse,
+                initialShapePos: new Vec2(shape.pos.x, shape.pos.y)
+            };
+            return;
+        }
+    }
+
+    // Clicked empty space
+    selectShape(null);
+});
+
+window.addEventListener('mousemove', (e) => {
+    const mouse = getMousePos(e);
+    
+    // Cursor updates
+    let cursor = 'crosshair';
+    const ringPos = torch.pos.add(new Vec2(Math.cos(torch.angle + Math.PI)*70, Math.sin(torch.angle + Math.PI)*70));
+    
+    if (mouse.sub(ringPos).mag() < 15) cursor = 'grab';
+    else if (mouse.sub(torch.pos).mag() < 40) cursor = 'move';
+    else if (selectedShape && mouse.sub(getRotationHandlePos(selectedShape)).mag() < 12) cursor = 'grab';
+    else {
+        for (let shape of shapes) {
+            if (shape.containsPoint(mouse)) {
+                cursor = 'move'; break;
+            }
+        }
+    }
+    
+    if(torch.draggingRing || dragState.type === 'shape_rotate') cursor = 'grabbing';
+    canvas.style.cursor = cursor;
+
+    // Handle Dragging
+    if (torch.draggingBody) {
+        torch.pos = mouse;
+    } else if (torch.draggingRing) {
+        let v = mouse.sub(torch.pos);
+        torch.angle = Math.atan2(v.y, v.x) + Math.PI;
+        torch.dir = new Vec2(Math.cos(torch.angle), Math.sin(torch.angle));
+    } else if (dragState.active) {
+        if (dragState.type === 'shape') {
+            let delta = mouse.sub(dragState.startPos);
+            selectedShape.pos = dragState.initialShapePos.add(delta);
+            selectedShape.updateGeometry();
+        } else if (dragState.type === 'shape_rotate') {
+            // Angle between shape center and mouse
+            let angleToMouse = Math.atan2(mouse.y - selectedShape.pos.y, mouse.x - selectedShape.pos.x);
+            // Since the handle is initially at -90deg (straight up), we adjust
+            selectedShape.angle = angleToMouse + Math.PI/2;
+            selectedShape.updateGeometry();
+        }
+    }
+});
+
+window.addEventListener('mouseup', () => {
+    torch.draggingBody = false;
+    torch.draggingRing = false;
+    dragState.active = false;
+});
+
+function addShape(type) {
+    // Spawn near center, slightly offset so they don't stack perfectly
+    const offset = (Math.random() - 0.5) * 50;
+    const newShape = new Shape(type, cx + offset, cy + offset, MATERIALS.crown);
+    shapes.push(newShape);
+    selectShape(newShape);
+}
+
+function clearShapes() {
+    shapes = [];
+    selectShape(null);
+}
+
+function deleteSelected() {
+    if (selectedShape) {
+        shapes = shapes.filter(s => s !== selectedShape);
+        selectShape(null);
+    }
+}
+
+// UI Event Listeners
+document.getElementById('materialSelect').addEventListener('change', (e) => {
+    if (selectedShape) {
+        selectedShape.material = MATERIALS[e.target.value];
+    }
+});
+
+document.getElementsByName('lightMode').forEach(radio => {
+    radio.addEventListener('change', (e) => {
+        isWhiteLight = e.target.value === 'white';
+        const monoControls = document.getElementById('monoControls');
+        monoControls.style.opacity = isWhiteLight ? '0.2' : '1';
+        monoControls.style.pointerEvents = isWhiteLight ? 'none' : 'auto';
+    });
+});
+
+document.getElementById('wavelength').addEventListener('input', (e) => {
+    currentWavelength = parseInt(e.target.value);
+    const wlDisplay = document.getElementById('wlDisplay');
+    wlDisplay.innerText = currentWavelength + " nm";
+    wlDisplay.style.color = wavelengthToRGB(currentWavelength);
+});
+
+document.getElementById('dispersionExag').addEventListener('input', (e) => {
+    exaggeration = parseFloat(e.target.value);
+    document.getElementById('dispDisplay').innerText = exaggeration + "x";
+});
+
+// Init
+resize();
+render();
+
+</script>
+</body>
+</html>
